@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Route64 配置转 Clash 工具（离线版）</title>
+<style>
+  body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#222;line-height:1.6}
+  h1{font-size:20px}
+  textarea{width:100%;height:180px;font-family:monospace;font-size:13px;padding:8px;box-sizing:border-box}
+  button{padding:8px 18px;font-size:15px;margin:10px 8px 10px 0;cursor:pointer}
+  .note{background:#fff8e6;border:1px solid #e6c860;padding:10px 14px;border-radius:6px;font-size:14px}
+  ol{font-size:14px}
+</style>
+</head>
+<body>
+<h1>Route64 配置转 Clash 工具（离线版）</h1>
+<p class="note">本页面完全离线运行：不联网、不上传任何内容。你粘贴的配置（含私钥）只在你自己的浏览器里转换，不会发给任何人。转换完请把生成的 route64.yaml 妥善保存，不要发给任何人。</p>
+<ol>
+  <li>用记事本打开你的 route64-tunnel-46096.conf，全选复制，粘贴到下面框里。</li>
+  <li>点「生成 Clash 配置」，下载 route64.yaml。</li>
+  <li>打开 Clash Verge Rev（或 Mihomo Party）：订阅页 → 新建 → 本地文件，选 route64.yaml，启用它。代理页确认「免费备用」组选中的是 Route64-东京。</li>
+  <li>确认 TUN 已打开：首页或设置里开 TUN 模式，首次按提示安装服务模式并允许管理员授权；设置里若有 IPv6 开关，一并打开。</li>
+  <li>先关掉 MiaoSS（避免两个 TUN 打架），再打开 test-ipv6.com，应显示 2a11 开头的地址；再试 Google、YouTube、X、ChatGPT、Gemini。网站能打开但 test-ipv6 显示异常时，先以五个网站为准，把截图发回判读。</li>
+</ol>
+<textarea id="conf" placeholder="把 .conf 文件的全部内容粘贴到这里"></textarea>
+<br>
+<button onclick="gen()">生成 Clash 配置</button>
+<button onclick="dl()">下载 route64.yaml</button>
+<textarea id="out" placeholder="生成结果会出现在这里"></textarea>
+<script>
+function parseConf(text){
+  var map={privatekey:'PrivateKey',address:'Address',dns:'DNS',mtu:'MTU',publickey:'PublicKey',allowedips:'AllowedIPs',endpoint:'Endpoint',presharedkey:'PresharedKey',persistentkeepalive:'PersistentKeepalive','私钥':'PrivateKey','地址':'Address','端点':'Endpoint','公钥':'PublicKey','预共享密钥':'PresharedKey'};
+  var out={};
+  text.split(/\r?\n/).forEach(function(raw){
+    var line=raw.trim();
+    if(!line||line.charAt(0)==='#') return;
+    if(/^\[.+\]$/.test(line)) return;
+    var eq=line.indexOf('=');
+    if(eq<0) return;
+    var k=line.slice(0,eq).trim(), v=line.slice(eq+1).trim();
+    out[map[k.toLowerCase()]||map[k]||k]=v;
+  });
+  return out;
+}
+function buildYaml(c){
+  var m=(c.Endpoint||'').trim().match(/^(.+):(\d+)$/);
+  if(!m) throw new Error('Endpoint 解析失败，请确认配置粘贴完整');
+  if(!c.PrivateKey||!c.PublicKey) throw new Error('缺少 PrivateKey 或 PublicKey，请确认配置粘贴完整');
+  var server=m[1].replace(/^\[|\]$/g,''), port=m[2];
+  var addr=(c.Address||'').split(',').map(function(s){return s.trim();}).filter(Boolean);
+  var v6='',v4='';
+  addr.forEach(function(a){ if(a.indexOf(':')>=0) v6=a; else v4=a; });
+  var dns=(c.DNS||'').split(',').map(function(s){return s.trim();}).filter(Boolean);
+  var dnsList=dns.length?dns:['2a00:1098:2b::1','2001:67c:2960::64'];
+  var y='';
+  y+='mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: true\n';
+  y+='tun:\n  enable: true\n  stack: mixed\n  auto-route: true\n  auto-detect-interface: true\n  inet6-address:\n    - fdfe:dcba:9876::1/126\n  dns-hijack:\n    - any:53\n    - tcp://any:53\n';
+  y+='dns:\n  enable: true\n  listen: 127.0.0.1:1053\n  ipv6: true\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  respect-rules: true\n  default-nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n  proxy-server-nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n  nameserver:\n';
+  dnsList.forEach(function(d){y+='    - '+d+'\n';});
+  y+='proxies:\n  - name: Route64-东京\n    type: wireguard\n';
+  y+='    server: '+server+'\n    port: '+port+'\n';
+  if(v4) y+='    ip: '+v4.split('/')[0]+'\n';
+  if(v6) y+='    ipv6: '+v6.split('/')[0]+'\n';
+  y+='    private-key: '+c.PrivateKey+'\n';
+  y+='    public-key: '+c.PublicKey+'\n';
+  if(c.PresharedKey) y+='    pre-shared-key: '+c.PresharedKey+'\n';
+  y+='    mtu: '+(c.MTU||'1280')+'\n    udp: true\n    persistent-keepalive: '+(c.PersistentKeepalive||'25')+'\n    remote-dns-resolve: true\n';
+  y+='    dns:\n'; dnsList.forEach(function(d){y+='      - '+d+'\n';});
+  y+='proxy-groups:\n  - name: 免费备用\n    type: select\n    proxies:\n      - Route64-东京\n      - DIRECT\n';
+  y+='rules:\n';
+  y+='  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR6,::1/128,DIRECT,no-resolve\n  - IP-CIDR6,fc00::/7,DIRECT,no-resolve\n  - IP-CIDR6,fe80::/10,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n';
+  dnsList.forEach(function(d){ y+='  - '+(d.indexOf(':')>=0?'IP-CIDR6,'+d+'/128':'IP-CIDR,'+d+'/32')+',免费备用,no-resolve\n'; });
+  y+='  - MATCH,免费备用\n';
+  return y;
+}
+function gen(){
+  try{
+    document.getElementById('out').value=buildYaml(parseConf(document.getElementById('conf').value));
+  }catch(e){ alert(e.message); }
+}
+function dl(){
+  var t=document.getElementById('out').value;
+  if(!t){ alert('请先点「生成 Clash 配置」'); return; }
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([t],{type:'text/yaml'}));
+  a.download='route64.yaml';
+  a.click();
+}
+</script>
+</body>
+</html>
