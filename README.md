@@ -1,33 +1,18 @@
 # 免费拥抱世界互联网工具包
 
-Route64 免费 IPv6 隧道 + Clash Verge，照着说明书一步步做，约 15 分钟装好，免费连上世界互联网：看网页、看视频、试 AI 对话。
-
-这是免费备用线，不是长期主力；重要账号不要用它注册登录（边界见说明书文末）。
-
-## 仓库里有什么
-
-- `工具包说明书.md`：完整说明书，一页纸快速上手 + 详细版
-- `Route64转Clash工具_离线版.html`：离线转换工具，双击用浏览器打开，把你的隧道配置转成 Clash 配置；完全不联网，私钥只在你自己电脑里转换
-- `节点实测表.md`：八个节点实测数字（大理宽带，2025-12-15/16）
-
-## 还需要装 Clash Verge（免费开源）
-
-安装包体积大没放进仓库，去官方发布页下载 Windows 版即可：
-https://github.com/clash-verge-rev/clash-verge-rev/releases
+将单个 Route64 WireGuard 隧道的配置离线转为 Clash Verge Rev 使用的 Mihomo YAML。Route64 官网列有免费 IPv6 Tunnelbroker，服务按尽力而为原则提供，实际可用性未核实。
 
 ## 快速上手
 
-1. 打开 route64.org 注册（登录用用户名，不用邮箱）
-2. 新建 WireGuard 隧道，选东京 r1-tyo-jp，等状态变 ACTIVE，下载 .conf
-3. 按说明书改 .conf 三处（加 MTU、DNS 两行，删 ping 行）
-4. 装 Clash Verge，用转换工具把 .conf 转成 route64.yaml
-5. 导入 Clash，开 TUN 模式，代理组选 Route64-东京
-6. 打开 YouTube 能看视频，就是通了
+1. 在 [Route64](https://route64.org/) 注册并登录，按后台提示创建 WireGuard 隧道，下载自己的 .conf。
+2. 从 [Clash Verge Rev 官方发布页](https://github.com/clash-verge-rev/clash-verge-rev/releases) 下载适合自己电脑的 Windows 安装包，仓库未附安装程序。
+3. 按[工具包说明书](工具包说明书.md)核对配置。将[离线转换工具](Route64转Clash工具_离线版.html)下载到本机，用浏览器打开，粘贴配置，生成并下载 route64.yaml。
+4. 导入本地配置，启用 TUN，在「免费备用」组选 Route64-东京。此名称固定，实际端点取自配置。
 
-详细步骤、常见坑、节点怎么选，都在 `工具包说明书.md`。
+[八站实测表](节点实测表.md)汇总八个节点和两次单列复测，年份未核实。
 
-## 安全提醒
+.conf 和生成的 YAML 均含私钥，请勿分享文件、粘贴内容或截图。Route64 禁止多账号，详见[服务条款](https://route64.org/terms/)。
 
-- .conf 文件里有你的私钥，不要把 .conf 或它的截图发任何人
-- 一人一个 Route64 账号，不要多开（多开会被封全部账号）
-- 不用绑卡、不用手机号
+## 离线测试
+
+在仓库根目录用 Node.js 18 或更高版本运行 `node --test`。测试只用虚构配置和模拟的浏览器接口，无需安装依赖。
