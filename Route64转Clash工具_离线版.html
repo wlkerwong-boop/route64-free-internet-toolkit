@@ -17,7 +17,8 @@
 <h1>Route64 配置转 Clash 工具（离线版）</h1>
 <p class="note">本页面完全离线运行：不联网、不上传任何内容。你粘贴的配置（含私钥）只在你自己的浏览器里转换，不会发给任何人。转换完请把生成的 route64.yaml 妥善保存，不要发给任何人。</p>
 <ol>
-  <li>用记事本打开自己的单 Peer 隧道 .conf，核对 Address、DNS 和 MTU，复制全文到下框。请使用英文配置字段。</li>
+  <li>用记事本打开自己的单 Peer 隧道 .conf，核对 Address、DNS 和 MTU，复制全文到下框。请使用英文配置字段。仅有 IPv4 地址时需填写 IPv4 DNS。</li>
+  <li>工具忽略 AllowedIPs 和自定义路由，使用固定 TUN 和分流规则，部分地址直连。需要保留原路由限制时请勿启用输出。</li>
   <li>点「生成 Clash 配置」，下载 route64.yaml。</li>
   <li>在 Clash Verge Rev 中导入本地文件 route64.yaml，启用后在「免费备用」组选 Route64-东京。这是固定名称，实际端点取自 Endpoint。</li>
   <li>先关闭其他 TUN，再按客户端提示开启 TUN。页面只转换配置，连通性未核实。</li>
@@ -31,10 +32,10 @@
 function parseConf(text){
   var map={privatekey:'PrivateKey',address:'Address',dns:'DNS',mtu:'MTU',publickey:'PublicKey',allowedips:'AllowedIPs',endpoint:'Endpoint',presharedkey:'PresharedKey',persistentkeepalive:'PersistentKeepalive','私钥':'PrivateKey','地址':'Address','端点':'Endpoint','公钥':'PublicKey','预共享密钥':'PresharedKey'};
   var out=Object.create(null), peerSeen=false;
-  text.split(/\r?\n/).forEach(function(raw){
+  text.split(/\r\n?|\n/).forEach(function(raw){
     var line=raw.split('#',1)[0].trim();
     if(!line) return;
-    if(/^\[(peer|同行)\]$/i.test(line)){
+    if(/^\[(peer|同行|对等方)\]$/i.test(line)){
       if(peerSeen) throw new Error('仅支持单个 Peer');
       peerSeen=true;
     }
@@ -44,6 +45,7 @@ function parseConf(text){
     var k=line.slice(0,eq).trim(), v=line.slice(eq+1).trim();
     var field=map[k.toLowerCase()];
     if(!Object.hasOwn(map,k.toLowerCase())) return;
+    if(!v && field!=='AllowedIPs') throw new Error(field+' 不能为空');
     if(field==='PersistentKeepalive' && /^off$/i.test(v)) v='0';
     if(field in out){
       if(field==='Address'||field==='DNS') v=out[field]+','+v;
@@ -73,19 +75,33 @@ function integer(value,min,max,field){
 function validHost(host){
   if(host.startsWith('[')) return host.includes(':') && isIP(host.slice(1,-1));
   if(/^[\d.]+$/.test(host)) return isIP(host);
-  return host.replace(/\.$/,'').split('.').every(function(label){
+  var name=host.replace(/\.$/,'');
+  return name.length<=253 && name.split('.').every(function(label){
     return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label);
   });
+}
+function checkKey(value,field){
+  // 32 字节的标准 Base64 共 44 个字符，末尾有一个填充符。
+  if(!/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(value))
+    throw new Error(field+' 格式无效，应为 32 字节的标准 Base64');
+}
+function ipList(value,field){
+  var items=value.split(',').map(function(s){return s.trim();});
+  if(items.includes('')) throw new Error(field+' 列表中有空项');
+  return items;
 }
 function buildYaml(c){
   var m=(c.Endpoint||'').trim().match(/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+):(\d+)$/i);
   if(!m) throw new Error('Endpoint 解析失败，请确认配置粘贴完整');
   if(!c.PrivateKey||!c.PublicKey) throw new Error('缺少 PrivateKey 或 PublicKey，请确认配置粘贴完整');
+  checkKey(c.PrivateKey,'PrivateKey');
+  checkKey(c.PublicKey,'PublicKey');
+  if(c.PresharedKey) checkKey(c.PresharedKey,'PresharedKey');
   var server=m[1].replace(/^\[|\]$/g,''), port=integer(m[2],1,65535,'Endpoint 端口');
   if(!validHost(m[1])) throw new Error('Endpoint 主机名或 IP 无效');
-  var addr=(c.Address||'').split(',').map(function(s){return s.trim();}).filter(Boolean);
+  if(!c.Address) throw new Error('缺少 Address');
+  var addr=ipList(c.Address,'Address');
   var v6='',v4='';
-  if(!addr.length) throw new Error('缺少 Address');
   addr.forEach(function(a){
     var parts=a.split('/'), ip=parts[0], ipv6=ip.includes(':');
     if(!isIP(ip)||parts.length>2) throw new Error('Address 无效');
@@ -94,10 +110,12 @@ function buildYaml(c){
     if(ipv6) v6=ip;
     else v4=ip;
   });
-  var dns=(c.DNS||'').split(',').map(function(s){return s.trim();}).filter(Boolean);
-  var dnsList=dns.length?dns:['2a00:1098:2b::1','2001:67c:2960::64'];
+  if(!v6 && !c.DNS) throw new Error('仅有 IPv4 地址时请填写 IPv4 DNS');
+  var dnsList=c.DNS?ipList(c.DNS,'DNS'):['2a00:1098:2b::1','2001:67c:2960::64'];
   if(!dnsList.every(isIP)) throw new Error('DNS 只支持 IP 地址');
-  var mtu=integer(c.MTU||'1280',1,65535,'MTU');
+  if(!dnsList.some(function(ip){return ip.includes(':') ? v6 : v4;}))
+    throw new Error('至少一个 DNS 需与 Address 的 IP 版本一致');
+  var mtu=integer(c.MTU||'1280',v6?1280:68,65535,'MTU');
   var keepalive=integer(c.PersistentKeepalive||'25',0,65535,'PersistentKeepalive');
   var y='';
   y+='mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: true\n';

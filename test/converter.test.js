@@ -6,11 +6,15 @@ const path = require('node:path');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'Route64转Clash工具_离线版.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+// Deterministic dummy bytes for format checks only.
+const privateKey = Buffer.alloc(32, 1).toString('base64');
+const publicKey = Buffer.alloc(32, 2).toString('base64');
+const sharedKey = Buffer.alloc(32, 255).toString('base64');
 const config = `[Interface]
-PrivateKey = placeholder=
+PrivateKey = ${privateKey}
 Address = 2001:db8::2/64
 [Peer]
-PublicKey = example=
+PublicKey = ${publicKey}
 Endpoint = demo.invalid:51820`;
 
 function page() {
@@ -46,8 +50,8 @@ test('IPv6-only defaults, key padding and fixed group', () => {
   const yaml = convert(config);
   assert.match(yaml, /ipv6: "2001:db8::2"/);
   assert.doesNotMatch(yaml, /^    ip:/m);
-  assert.match(yaml, /private-key: "placeholder="/);
-  assert.match(yaml, /public-key: "example="/);
+  assert.ok(yaml.includes(`private-key: "${privateKey}"`));
+  assert.ok(yaml.includes(`public-key: "${publicKey}"`));
   assert.match(yaml, /mtu: 1280/);
   assert.match(yaml, /persistent-keepalive: 25/);
   assert.match(yaml, /"2a00:1098:2b::1"/);
@@ -73,8 +77,13 @@ MTU = 1400
 });
 
 test('Chinese aliases, IPv4 and optional preshared field', () => {
-  const yaml = convert('私钥=x\n地址=192.0.2.2\n公钥=y\n端点=192.0.2.1:1\n预共享密钥=z');
-  assert.match(yaml, /pre-shared-key: "z"/);
+  const yaml = convert(`私钥=${privateKey}
+地址=192.0.2.2
+DNS=192.0.2.53
+公钥=${publicKey}
+端点=192.0.2.1:1
+预共享密钥=${sharedKey}`);
+  assert.ok(yaml.includes(`pre-shared-key: "${sharedKey}"`));
   assert.match(yaml, /server: "192.0.2.1"/);
 });
 
@@ -119,3 +128,38 @@ test('download current output only, clear on edit and on failed regeneration', a
   assert.equal(alerts.length, 3);
   assert.equal(downloads.length, 1);
 });
+
+test('accept CR line endings, maximum port and a 253-character host', () => {
+  const host = 'a'.repeat(63) + ('.' + 'b'.repeat(62)).repeat(3) + 'c';
+  const input = config.replace('demo.invalid:51820', host + ':65535').replaceAll('\n', '\r');
+  assert.match(convert(input), /port: 65535/);
+  assert.throws(() => convert(input.replace(host, 'x' + host)), /Endpoint/);
+});
+
+test('reject invalid key encoding without echoing the supplied value', () => {
+  for (const value of ['short', 'A'.repeat(42) + 'B=', '!'.repeat(43) + '=', 'A'.repeat(44)]) {
+    assert.throws(() => convert(config.replace(privateKey, value)),
+      error => error.message.includes('PrivateKey') && !error.message.includes(value));
+  }
+  assert.throws(() => convert(config.replace(publicKey, 'short')), /PublicKey/);
+  assert.throws(() => convert(config + '\nPresharedKey=short'), /PresharedKey/);
+});
+
+test('require a DNS server in a configured address family', () => {
+  const ipv4 = config.replace('2001:db8::2/64', '192.0.2.2/24');
+  assert.throws(() => convert(ipv4), /IPv4 DNS/);
+  assert.throws(() => convert(ipv4 + '\nDNS=2001:db8::53'), /DNS/);
+  assert.throws(() => convert(config + '\nDNS=192.0.2.53'), /DNS/);
+  assert.match(convert(ipv4 + '\nDNS=192.0.2.53\nMTU=68'), /mtu: 68/);
+  assert.throws(() => convert(ipv4 + '\nDNS=192.0.2.53\nMTU=67'), /MTU/);
+});
+
+for (const [line, field] of [
+  ['DNS=', 'DNS'], ['DNS=2001:db8::53,', 'DNS'], ['Address=,192.0.2.1', 'Address'],
+  ['MTU=1279', 'MTU'], ['MTU=', 'MTU'], ['PersistentKeepalive=', 'PersistentKeepalive'],
+  ['PresharedKey=', 'PresharedKey'], ['[对等方]', 'Peer']
+]) {
+  test('reject incomplete or incompatible ' + line, () => {
+    assert.throws(() => convert(config + '\n' + line), new RegExp(field));
+  });
+}
